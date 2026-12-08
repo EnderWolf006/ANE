@@ -33,13 +33,15 @@ type Order struct {
 	CallbackStatus   string     `json:"callback_status"`
 	CallbackAttempts int        `json:"callback_attempts"`
 	CallbackResult   string     `json:"callback_result"`
+	EventID          *string    `json:"event_id"`
+	ManualPaidBy     *string    `json:"manual_paid_by"`
 }
 
-const orderColumns = "trade_no,merchant_id,app_id,payment_type,out_trade_no,name,amount,pay_amount,discount,merchant_key,notify_url,return_url,param,status,created_at,expires_at,paid_at,callback_status,callback_attempts,callback_result"
+const orderColumns = "trade_no,merchant_id,app_id,payment_type,out_trade_no,name,amount,pay_amount,discount,merchant_key,notify_url,return_url,param,status,created_at,expires_at,paid_at,callback_status,callback_attempts,callback_result,event_id,manual_paid_by"
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var o Order
-	err := row.Scan(&o.TradeNo, &o.MerchantID, &o.AppID, &o.PaymentType, &o.OutTradeNo, &o.Name, &o.Amount, &o.PayAmount, &o.Discount, &o.Key, &o.NotifyURL, &o.ReturnURL, &o.Param, &o.Status, &o.CreatedAt, &o.ExpiresAt, &o.PaidAt, &o.CallbackStatus, &o.CallbackAttempts, &o.CallbackResult)
+	err := row.Scan(&o.TradeNo, &o.MerchantID, &o.AppID, &o.PaymentType, &o.OutTradeNo, &o.Name, &o.Amount, &o.PayAmount, &o.Discount, &o.Key, &o.NotifyURL, &o.ReturnURL, &o.Param, &o.Status, &o.CreatedAt, &o.ExpiresAt, &o.PaidAt, &o.CallbackStatus, &o.CallbackAttempts, &o.CallbackResult, &o.EventID, &o.ManualPaidBy)
 	if err == nil && o.Status == "pending" && time.Now().After(o.ExpiresAt) {
 		o.Status = "expired"
 	}

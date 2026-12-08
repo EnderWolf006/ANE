@@ -471,6 +471,7 @@ export function Overview(p: PageProps) {
 const initialOrderFilters = {
   status: "all",
   callback_status: "all",
+  payment_type: "all",
   app: "all",
   discount: "all",
   start: "",
@@ -531,7 +532,7 @@ export function Orders(p: PageProps) {
       q: search,
       sort: filters.sort,
     });
-    for (const key of ["status", "callback_status", "discount"] as const)
+    for (const key of ["status", "callback_status", "payment_type", "discount"] as const)
       if (filters[key] !== "all") params.set(key, filters[key]);
     if (filters.app !== "all") params.set("app_id", filters.app.slice(4));
     if (filters.start) params.set("start", filters.start);
@@ -651,6 +652,16 @@ export function Orders(p: PageProps) {
               ]}
             />
             <Choice
+              label="支付渠道"
+              value={filters.payment_type}
+              onChange={(v) => change("payment_type", v)}
+              options={[
+                { id: "all", label: "全部渠道" },
+                { id: "wxpay", label: "微信支付" },
+                { id: "alipay", label: "支付宝" },
+              ]}
+            />
+            <Choice
               label="应用"
               value={filters.app}
               onChange={(v) => change("app", v)}
@@ -736,6 +747,8 @@ function OrderDetails({
   order?: Order;
   onClose: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => setConfirming(false), [selected?.trade_no]);
   const copyText = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -801,6 +814,17 @@ function OrderDetails({
             <KV label="商品名称" value={selected.name} />
             <KV label="创建时间" value={time(selected.created_at)} />
             <KV label="付款时间" value={time(selected.paid_at)} />
+            {selected.status === "paid" && (
+              <KV
+                label="付款确认"
+                value={
+                  selected.manual_paid_by
+                    ? `商户手动确认（${selected.manual_paid_by}）` +
+                      (selected.event_id ? " · 收款通知已补到" : " · 暂未收到收款通知")
+                    : "收款通知自动匹配"
+                }
+              />
+            )}
           </div>
 
           <Separator />
@@ -823,6 +847,54 @@ function OrderDetails({
               {selected.callback_result || "暂无回调响应"}
             </pre>
           </div>
+
+          {(selected.status === "pending" || selected.status === "expired") &&
+            (confirming ? (
+              <div className="space-y-3 rounded-xl border border-warning/40 bg-warning/10 p-4">
+                <p className="text-sm leading-6 text-foreground">
+                  确认已在{selected.payment_type === "wxpay" ? "微信" : "支付宝"}账单中收到{" "}
+                  <span className="font-semibold tabular-nums">
+                    {money(selected.pay_amount_cents)}
+                  </span>
+                  ？订单将立即改为已付款并向商户系统发送异步回调，此操作不可撤销。之后即使收款通知迟到或一直未到，订单都按已付款处理。
+                </p>
+                {selected.status === "expired" && (
+                  <p className="text-xs leading-6 text-muted">
+                    该订单已超时，商户系统可能已将其关闭，请确认对方能处理超时后到达的付款回调。若用户已在新订单中重新付款，请勿重复确认。
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="primary"
+                    isPending={p.busy}
+                    onPress={() =>
+                      p.run(async () => {
+                        await api(
+                          scoped(
+                            "mark-paid/" + selected.trade_no,
+                            String(selected.merchant_id),
+                          ),
+                          "POST",
+                          {},
+                        );
+                        onClose();
+                      }, "已手动确认付款")
+                    }
+                  >
+                    <CheckCircle2 size={15} />
+                    确认已付款
+                  </Button>
+                  <Button variant="tertiary" onPress={() => setConfirming(false)}>
+                    取消
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button variant="secondary" onPress={() => setConfirming(true)}>
+                <CheckCircle2 size={15} />
+                手动确认已付款
+              </Button>
+            ))}
 
           {selected.status === "paid" && (
             <Button

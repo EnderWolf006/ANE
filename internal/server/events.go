@@ -88,7 +88,7 @@ func (a *App) deviceEvent(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	var matched *Order
+	var matched, confirmed *Order
 	if status == "unmatched" {
 		// Include paid history before choosing: a stale/reposted notification must never consume a reused slot.
 		rows, e := tx.Query(r.Context(), "SELECT "+orderColumns+" FROM orders WHERE merchant_id=$1 AND pay_amount=$2 AND payment_type=$4 AND created_at<=$3 AND expires_at>=$3 FOR UPDATE", d.MerchantID, amount, posted, paymentType)
@@ -116,6 +116,11 @@ func (a *App) deviceEvent(w http.ResponseWriter, r *http.Request) {
 			matched = &candidates[0]
 			status = "matched"
 			reason = "实际金额及通知时间匹配"
+		} else if len(candidates) == 1 && candidates[0].ManualPaidBy != nil && candidates[0].EventID == nil {
+			// The merchant already confirmed this payment by hand; keep the notification as evidence only.
+			confirmed = &candidates[0]
+			status = "matched"
+			reason = "订单已由商户手动确认付款，此通知已关联为到账凭证，未重复入账或回调"
 		} else if len(candidates) > 1 {
 			reason = "金额复用后的时间窗口存在歧义，请核对支付账单"
 		} else if len(candidates) == 1 {
@@ -125,6 +130,8 @@ func (a *App) deviceEvent(w http.ResponseWriter, r *http.Request) {
 	var trade any
 	if matched != nil {
 		trade = matched.TradeNo
+	} else if confirmed != nil {
+		trade = confirmed.TradeNo
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO events(id,merchant_id,fingerprint,notification_id,raw_text,payment_type,amount,posted_at,status,reason,trade_no) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, d.MerchantID, fingerprint, in.NotificationID, receipt, paymentType, amount, posted, status, reason, trade)
 	if err != nil {
@@ -143,6 +150,8 @@ func (a *App) deviceEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = queueNotification(r.Context(), tx, d.MerchantID, "payment_received", "paid:"+matched.TradeNo, "收款成功", orderMessage(*matched))
+	} else if confirmed != nil {
+		_, err = tx.Exec(r.Context(), "UPDATE orders SET event_id=$1 WHERE trade_no=$2 AND status='paid' AND event_id IS NULL", id, confirmed.TradeNo)
 	} else if status == "unmatched" {
 		err = queueNotification(r.Context(), tx, d.MerchantID, "payment_unmatched", "unmatched:"+id, "收款通知未匹配", receipt+"\n"+reason)
 	}

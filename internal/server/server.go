@@ -26,7 +26,7 @@ import (
 //go:embed schema.sql web
 var files embed.FS
 
-const databaseSchemaVersion = 7
+const databaseSchemaVersion = 8
 
 type App struct {
 	cfg            Config
@@ -68,10 +68,22 @@ func New(ctx context.Context, c Config) (*App, error) {
 		return failNew(err)
 	}
 	if exists {
-		var supported bool
-		if err = tx.QueryRow(ctx, "SELECT count(*)=1 AND coalesce(min(version)=$1,false) FROM schema_version", databaseSchemaVersion).Scan(&supported); err != nil {
+		var version int
+		var single bool
+		if err = tx.QueryRow(ctx, "SELECT count(*)=1,coalesce(min(version),0) FROM schema_version").Scan(&single, &version); err != nil {
 			return failNew(err)
 		}
+		// Schema 8 records which operator manually confirmed a payment.
+		if single && version == 7 {
+			if _, err = tx.Exec(ctx, "ALTER TABLE orders ADD COLUMN IF NOT EXISTS manual_paid_by text"); err == nil {
+				_, err = tx.Exec(ctx, "UPDATE schema_version SET version=8")
+			}
+			if err != nil {
+				return failNew(err)
+			}
+			version = 8
+		}
+		supported := single && version == databaseSchemaVersion
 		if !supported {
 			return failNew(fmt.Errorf("unsupported ANE database schema (expected %d); use an empty database for a fresh install", databaseSchemaVersion))
 		}

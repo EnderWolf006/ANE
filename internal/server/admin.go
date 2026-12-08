@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -111,6 +112,8 @@ func (a *App) manageAPI(w http.ResponseWriter, r *http.Request) {
 		a.merchantSettings(w, r, id)
 	case path == "apps":
 		a.manageApps(w, r, id)
+	case strings.HasPrefix(path, "mark-paid/") && r.Method == "POST":
+		a.markPaid(w, r, id, strings.TrimPrefix(path, "mark-paid/"))
 	case strings.HasPrefix(path, "retry/") && r.Method == "POST":
 		tag, err := a.db.Exec(r.Context(), "UPDATE orders SET callback_status='pending',callback_attempts=0,callback_next_at=now() WHERE trade_no=$1 AND merchant_id=$2 AND status='paid' AND (callback_locked_until IS NULL OR callback_locked_until<now())", strings.TrimPrefix(path, "retry/"), id)
 		if err != nil {
@@ -148,7 +151,7 @@ func (a *App) adminOrders(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	v := r.URL.Query()
-	status, callback, discount, period, sort := v.Get("status"), v.Get("callback_status"), v.Get("discount"), v.Get("period"), v.Get("sort")
+	status, callback, discount, period, sort, channel := v.Get("status"), v.Get("callback_status"), v.Get("discount"), v.Get("period"), v.Get("sort"), v.Get("payment_type")
 	allowed := func(value string, options ...string) bool {
 		if value == "" {
 			return true
@@ -160,7 +163,7 @@ func (a *App) adminOrders(w http.ResponseWriter, r *http.Request, id int64) {
 		}
 		return false
 	}
-	if !allowed(status, "pending", "paid", "expired") || !allowed(callback, "waiting", "pending", "retrying", "success", "failed") || !allowed(discount, "none", "discounted") || !allowed(period, "today", "7d", "30d", "90d") || !allowed(sort, "newest", "oldest", "amount_desc", "amount_asc") || len(v.Get("app_id")) > 128 {
+	if !allowed(status, "pending", "paid", "expired") || !allowed(callback, "waiting", "pending", "retrying", "success", "failed") || !allowed(discount, "none", "discounted") || !allowed(period, "today", "7d", "30d", "90d") || !allowed(sort, "newest", "oldest", "amount_desc", "amount_asc") || !allowed(channel, "alipay", "wxpay") || len(v.Get("app_id")) > 128 {
 		fail(w, 400, "筛选条件无效")
 		return
 	}
@@ -185,15 +188,16 @@ func (a *App) adminOrders(w http.ResponseWriter, r *http.Request, id int64) {
  AND ($4='' OR callback_status=$4) AND (NOT $5::boolean OR app_id=$6)
  AND ($7='' OR ($7='none' AND discount=0) OR ($7='discounted' AND discount>0))
  AND ($8='' OR ($8='today' AND created_at>=date_trunc('day',now())) OR ($8='7d' AND created_at>=now()-interval '7 days') OR ($8='30d' AND created_at>=now()-interval '30 days') OR ($8='90d' AND created_at>=now()-interval '90 days'))
- AND ($9::timestamptz IS NULL OR created_at>=$9) AND ($10::timestamptz IS NULL OR created_at<=$10)`
-	args := []any{id, q, status, callback, v.Has("app_id"), v.Get("app_id"), discount, period, start, end}
+ AND ($9::timestamptz IS NULL OR created_at>=$9) AND ($10::timestamptz IS NULL OR created_at<=$10)
+ AND ($11='' OR payment_type=$11)`
+	args := []any{id, q, status, callback, v.Has("app_id"), v.Get("app_id"), discount, period, start, end, channel}
 	query := "SELECT " + orderColumns + " FROM orders" + filter + " ORDER BY " + ordering
 	exporting := v.Get("export") == "csv"
 	// Keep parameter positions identical between paginated listing and complete export.
 	if exporting {
-		query += " LIMIT ALL OFFSET ($11::integer * 0)"
+		query += " LIMIT ALL OFFSET ($12::integer * 0)"
 	} else {
-		query += " LIMIT 31 OFFSET $11"
+		query += " LIMIT 31 OFFSET $12"
 	}
 	rows, err := a.db.Query(r.Context(), query, append(args, offset)...)
 
@@ -219,13 +223,13 @@ func (a *App) adminOrders(w http.ResponseWriter, r *http.Request, id int64) {
 		var b bytes.Buffer
 		b.WriteString("\xef\xbb\xbf")
 		writer := csv.NewWriter(&b)
-		_ = writer.Write([]string{"平台订单号", "商户订单号", "应用", "支付渠道", "商品", "原金额", "实收", "优惠", "状态", "回调", "创建时间", "付款时间"})
+		_ = writer.Write([]string{"平台订单号", "商户订单号", "应用", "支付渠道", "商品", "原金额", "实收", "优惠", "状态", "回调", "创建时间", "付款时间", "付款确认"})
 		for _, o := range list {
 			paid := ""
 			if o.PaidAt != nil {
 				paid = o.PaidAt.Format(time.RFC3339)
 			}
-			record := []string{o.TradeNo, o.OutTradeNo, o.AppID, core.PaymentLabel(o.PaymentType), o.Name, core.Money(o.Amount), core.Money(o.PayAmount), core.Money(int64(o.Discount)), o.Status, o.CallbackStatus, o.CreatedAt.Format(time.RFC3339), paid}
+			record := []string{o.TradeNo, o.OutTradeNo, o.AppID, core.PaymentLabel(o.PaymentType), o.Name, core.Money(o.Amount), core.Money(o.PayAmount), core.Money(int64(o.Discount)), o.Status, o.CallbackStatus, o.CreatedAt.Format(time.RFC3339), paid, paymentConfirmation(o)}
 			for i, value := range record {
 				trimmed := strings.TrimSpace(value)
 				if len(trimmed) > 0 && strings.ContainsRune("=+-@", rune(trimmed[0])) {
@@ -526,4 +530,77 @@ func datetimeRange(r *http.Request) (*time.Time, *time.Time, error) {
 		return nil, nil, fmt.Errorf("开始时间不能晚于结束时间")
 	}
 	return start, end, nil
+}
+
+func paymentConfirmation(o Order) string {
+	switch {
+	case o.Status != "paid":
+		return ""
+	case o.ManualPaidBy != nil && o.EventID != nil:
+		return "商户手动确认（" + *o.ManualPaidBy + "），收款通知已补到"
+	case o.ManualPaidBy != nil:
+		return "商户手动确认（" + *o.ManualPaidBy + "）"
+	default:
+		return "收款通知自动匹配"
+	}
+}
+
+// markPaid lets a merchant confirm a payment they verified out of band before the device notification arrives.
+// Expired orders are accepted too (the customer may have paid before expiry while the notification was lost);
+// their matching window is kept as it was, and their released amount never conflicts because only pending
+// orders hold amounts.
+// The manual decision is final: the order stays paid whether or not a notification follows, and a late
+// notification for the same payment is only linked as evidence (see deviceEvent), never re-triggering callbacks.
+func (a *App) markPaid(w http.ResponseWriter, r *http.Request, id int64, trade string) {
+	if len(trade) < 1 || len(trade) > 64 {
+		fail(w, 400, "订单号无效")
+		return
+	}
+	ctx := r.Context()
+	operator := actor(r).Username
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	// Same per-merchant lock as device notifications and order creation, so a concurrent notification is serialized.
+	if err = lockMerchant(ctx, tx, id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	// Close the matching window at confirmation time and release the discount slot, exactly like an automatic match.
+	// For an expired order least() keeps the original window, so a late notification still links to the right order.
+	o, err := scanOrder(tx.QueryRow(ctx, `UPDATE orders SET status='paid',paid_at=clock_timestamp(),manual_paid_by=$3,expires_at=least(expires_at,clock_timestamp()),
+ callback_status='pending',callback_attempts=0,callback_next_at=now(),callback_result=''
+ WHERE trade_no=$1 AND merchant_id=$2 AND status IN ('pending','expired') RETURNING `+orderColumns, trade, id, operator))
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE trade_no=$1 AND merchant_id=$2)", trade, id).Scan(&exists); err != nil {
+			a.internal(w, err)
+		} else if exists {
+			fail(w, 409, "订单已付款，无需手动确认")
+		} else {
+			fail(w, 404, "订单不存在")
+		}
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = syncPools(ctx, tx, id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = queueNotification(ctx, tx, id, "payment_received", "paid:"+o.TradeNo, "收款成功（手动确认）", orderMessage(o)+"\n由 "+operator+" 手动确认付款。"); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		a.internal(w, err)
+		return
+	}
+	slog.Info("order manually marked paid", "trade_no", o.TradeNo, "merchant_id", id, "operator", operator)
+	respond(w, 200, map[string]any{"code": 1, "data": o})
 }

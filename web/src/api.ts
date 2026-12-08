@@ -87,6 +87,8 @@ export interface Order {
   callback_status: string;
   callback_attempts: number;
   callback_result: string;
+  event_id: string | null;
+  manual_paid_by: string | null;
   notify_url: string;
   return_url: string;
   param: string;
