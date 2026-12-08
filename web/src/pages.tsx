@@ -628,6 +628,7 @@ export function Orders(p: PageProps) {
               </Button>
             </form>
             <Choice
+              className="order-payment-status"
               label="支付状态"
               value={filters.status}
               onChange={(v) => change("status", v)}
@@ -639,6 +640,7 @@ export function Orders(p: PageProps) {
               ]}
             />
             <Choice
+              className="order-callback-status"
               label="回调状态"
               value={filters.callback_status}
               onChange={(v) => change("callback_status", v)}
@@ -652,6 +654,7 @@ export function Orders(p: PageProps) {
               ]}
             />
             <Choice
+              className="order-payment-channel"
               label="支付渠道"
               value={filters.payment_type}
               onChange={(v) => change("payment_type", v)}
@@ -662,6 +665,7 @@ export function Orders(p: PageProps) {
               ]}
             />
             <Choice
+              className="order-application"
               label="应用"
               value={filters.app}
               onChange={(v) => change("app", v)}
@@ -674,6 +678,7 @@ export function Orders(p: PageProps) {
               ]}
             />
             <Choice
+              className="order-discount"
               label="优惠情况"
               value={filters.discount}
               onChange={(v) => change("discount", v)}
@@ -695,6 +700,7 @@ export function Orders(p: PageProps) {
               />
             </div>
             <Choice
+              className="order-sort"
               label="排序"
               value={filters.sort}
               onChange={(v) => change("sort", v)}

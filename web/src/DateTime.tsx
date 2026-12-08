@@ -178,7 +178,7 @@ export function TimeRange({
         >
           <Button
             variant="secondary"
-            className="min-w-0 flex-1 justify-start gap-2 px-3 font-normal"
+            className="order-time-range-trigger min-w-0 flex-1 justify-start gap-2 px-3 font-normal"
             aria-label={label + "：" + summary}
           >
             <CalendarDays size={15} className="shrink-0 text-muted" />

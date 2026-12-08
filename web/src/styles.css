@@ -1259,11 +1259,46 @@ a:focus-visible {
 }
 
 .order-filters > .filter-search {
-  grid-column: span 4;
+  grid-column: 1 / span 4;
 }
 
 .order-filters > .filter-range {
-  grid-column: span 10;
+  grid-column: 5 / span 8;
+  grid-row: 2;
+}
+
+.order-filters > .order-payment-status { grid-column: 5 / span 2; }
+.order-filters > .order-callback-status { grid-column: 7 / span 2; }
+.order-filters > .order-discount { grid-column: 9 / span 2; }
+.order-filters > .order-sort { grid-column: 11 / span 2; }
+.order-filters > .order-payment-channel { grid-column: 1 / span 2; grid-row: 2; }
+.order-filters > .order-application { grid-column: 3 / span 2; grid-row: 2; }
+
+.order-filters .order-time-range-trigger {
+  width: 100%;
+  min-height: 38px;
+  height: 38px;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--field-radius);
+  background: var(--field-background);
+  color: var(--field-foreground);
+  box-shadow: var(--field-shadow);
+  font-weight: 400;
+}
+
+@media (hover: hover) {
+  .order-filters .order-time-range-trigger:hover {
+    border-color: var(--field-border-hover);
+    background: var(--field-hover);
+  }
+}
+
+.order-filters .order-time-range-trigger:focus-visible {
+  border-color: var(--field-border-focus);
+  outline: 2px solid color-mix(in oklab, var(--focus) 35%, transparent);
+  outline-offset: 1px;
 }
 
 .order-filters .field {
